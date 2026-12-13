@@ -1,0 +1,29 @@
+# Clé de signature (privée, ne jamais publier)
+developer_key
+developer_key.*
+*.der
+*.pem
+
+# Fichiers compilés
+bin/
+*.prg
+*.iq
+*.prg.debug.xml
+
+# Éditeur
+.vscode/
+*.code-workspace
+
+# Système
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Fichiers temporaires
+*.log
+*.tmp
+*.bak
+
+# Python
+__pycache__/
+*.pyc

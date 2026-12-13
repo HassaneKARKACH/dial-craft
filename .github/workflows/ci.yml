@@ -1,0 +1,101 @@
+name: CI
+
+# Chaque push et chaque pull request : tests des calculs du cadran.
+# Chaque tag v* (par exemple v1.2.0) : tests, export signé de DialCraft.iq dans une release GitHub,
+# puis, si la variable GARMIN_STORE_APP_ID existe, envoi au Connect IQ Store.
+# Lancement manuel (Actions → CI → Run workflow) : tests, puis vérification de la connexion au store.
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # SDK Connect IQ, appareils et simulateur (image communautaire, version figée)
+  CIQ_IMAGE: ghcr.io/matco/connectiq-tester:v2.11.0
+  DEVICE: fr265
+
+jobs:
+  tests:
+    name: Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Compile avec une clé temporaire puis lance les tests dans le simulateur.
+      - name: Lancer les tests
+        run: docker run --rm -v "$PWD":/app -w /app "$CIQ_IMAGE" "$DEVICE"
+
+  release:
+    name: Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: tests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restaurer la clé de signature
+        env:
+          GARMIN_DEVELOPER_KEY: ${{ secrets.GARMIN_DEVELOPER_KEY }}
+        run: |
+          if [ -z "$GARMIN_DEVELOPER_KEY" ]; then
+            echo "::error::Le secret GARMIN_DEVELOPER_KEY est absent."
+            exit 1
+          fi
+          # Le secret doit contenir la clé encodée en base64. Pour la copier dans le presse-papiers :
+          #   Windows (PowerShell) : [Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path developer_key))) | Set-Clipboard
+          #   Mac : base64 -i developer_key | pbcopy
+          cleaned="$(printf '%s' "$GARMIN_DEVELOPER_KEY" | tr -d ' \t\r\n')"
+          if ! printf '%s' "$cleaned" | base64 -d > developer_key 2>/dev/null \
+            || ! openssl pkey -inform DER -in developer_key -noout 2>/dev/null; then
+            rm -f developer_key
+            echo "::error::Le secret GARMIN_DEVELOPER_KEY (${#cleaned} caractères) n'est pas une clé encodée en base64. Le recréer avec la commande indiquée dans ce workflow."
+            exit 1
+          fi
+
+      - name: Exporter DialCraft.iq
+        run: |
+          docker run --rm -v "$PWD":/app -w /app --entrypoint monkeyc "$CIQ_IMAGE" \
+            -e -r -w -o bin/DialCraft.iq -f monkey.jungle -y developer_key
+          test -s bin/DialCraft.iq
+
+      - name: Effacer la clé
+        if: always()
+        run: rm -f developer_key
+
+      - name: Publier la release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" bin/DialCraft.iq --title "Dial Craft $TAG" --generate-notes
+
+      # Facultatif : sans la variable GARMIN_STORE_APP_ID, l'envoi au store reste manuel.
+      - name: Envoyer au Connect IQ Store
+        if: vars.GARMIN_STORE_APP_ID != ''
+        env:
+          GARMIN_USERNAME: ${{ secrets.GARMIN_USERNAME }}
+          GARMIN_PASSWORD: ${{ secrets.GARMIN_PASSWORD }}
+          APP_ID: ${{ vars.GARMIN_STORE_APP_ID }}
+          TAG: ${{ github.ref_name }}
+        run: python3 tools/store_upload.py --app-id "$APP_ID" --iq bin/DialCraft.iq --version "${TAG#v}"
+
+  store-check:
+    name: Connexion au store
+    if: github.event_name == 'workflow_dispatch' && vars.GARMIN_STORE_APP_ID != ''
+    needs: tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Vérifier la connexion
+        env:
+          GARMIN_USERNAME: ${{ secrets.GARMIN_USERNAME }}
+          GARMIN_PASSWORD: ${{ secrets.GARMIN_PASSWORD }}
+          APP_ID: ${{ vars.GARMIN_STORE_APP_ID }}
+        run: python3 tools/store_upload.py --app-id "$APP_ID" --check
