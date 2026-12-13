@@ -289,15 +289,19 @@ class Sprite:
         """Un liseré sombre : l'aiguille reste lisible quand elle passe sur un chiffre."""
         self.alpha = np.maximum(self.alpha, blur(solid, 1.5, K) * 0.6)
 
-    def save(self, name):
-        size = (self.w, self.h)
+    def image(self, scale=1):
+        """L'aiguille en image, `scale` fois plus grande que sur la montre."""
+        size = (self.w * scale, self.h * scale)
         alpha = np.asarray(Image.fromarray(self.alpha, mode="F").resize(size, Image.LANCZOS), np.float32)
         channels = []
         for i in range(3):
             c = np.asarray(Image.fromarray(np.ascontiguousarray(self.rgb[..., i]), mode="F").resize(size, Image.LANCZOS), np.float32)
             channels.append(np.clip(c / np.maximum(alpha, 1e-4), 0, 1))
         rgba = np.dstack(channels + [np.clip(alpha, 0, 1)])
-        Image.fromarray((rgba * 255 + 0.5).astype(np.uint8), "RGBA").save(os.path.join(OUT, name))
+        return Image.fromarray((rgba * 255 + 0.5).astype(np.uint8), "RGBA")
+
+    def save(self, name):
+        self.image().save(os.path.join(OUT, name))
 
 
 def blade(name, bar, length):
